@@ -6,6 +6,8 @@ It is the HC step of [pipeline-nf-haplotype-components](https://github.com/MRCIE
 
 HCs are the top singular vectors of log10(matrix + 1), scaled by the square roots of their singular values: **HCs = U·√D**. That's the definition in [SparsePainter's HC pipeline](https://github.com/YaolingYang/SparsePainter/tree/main/painting-pipeline/Compute%20haplotype%20components%20(HCs)), whose SVD step is written in R (`Matrix` + `sparsesvd`). `hcsvd` gives the same HCs, adds options for relatives and sample subsets, and uses a parallel truncated SVD (restarted Lanczos, or randomised) with 64-bit indexing, so it isn't limited to R's 2³¹ − 1 matrix entries and scales to biobank-sized matrices.
 
+This repository also has **`gpca`**, principal components of genotype data (PLINK `.bed`, `.pgen`, BGEN) with the same SVD code; see [crates/gpca/README.md](crates/gpca/README.md).
+
 ## Build
 
 ```
@@ -18,7 +20,7 @@ cargo build --release
 ```
 hcsvd --matrix combined.rows.bin --samples samples.txt --nhcs 150 --out HCs.csv \
     [--sums combined.sums] [--diagnostics HC_diagnostics.tsv] \
-    [--remove_pairs pairs.txt] [--fit_samples unrelated.txt] [--project] [--reweight] [--threads N]
+    [--remove-pairs pairs.txt] [--fit-samples unrelated.txt] [--project] [--reweight] [--threads N]
 ```
 
 ### Inputs
@@ -34,18 +36,22 @@ hcsvd --matrix combined.rows.bin --samples samples.txt --nhcs 150 --out HCs.csv 
 | Option | |
 |---|---|
 | `--nhcs` | number of HCs |
-| `--remove_pairs FILE` | sample-ID pairs (e.g. relatives) whose entries are removed, in both directions. The first two whitespace-separated columns are used; pairs with an ID not in `--samples` (or a header line) are skipped. |
-| `--fit_samples FILE` | only these samples' rows and columns are used for the SVD, and only they get HCs, unless `--project` is given |
-| `--project` | with `--fit_samples`: the other samples get HCs too, by projecting their rows (entries to fitted samples only) onto the SVD: row × V·D^(−1/2) |
-| `--reweight` | rescale each row to its total in `--sums` after entries were removed (by `combine --restrict`, `--remove_pairs` or `--fit_samples`) |
+| `--remove-pairs FILE` | sample-ID pairs (e.g. relatives) whose entries are removed, in both directions. The first two whitespace-separated columns are used; pairs with an ID not in `--samples` (or a header line) are skipped. |
+| `--fit-samples FILE` | only these samples' rows and columns are used for the SVD, and only they get HCs, unless `--project` is given |
+| `--project` | with `--fit-samples`: the other samples get HCs too, by projecting their rows (entries to fitted samples only) onto the SVD: row × V·D^(−1/2) |
+| `--reweight` | rescale each row to its total in `--sums` after entries were removed (by `combine --restrict`, `--remove-pairs` or `--fit-samples`) |
 | `--diagnostics FILE` | per-sample diagnostics (below) |
-| `--threads` | threads (default: all) |
+| `--threads` | threads (default: one per physical core; hyperthreads made hcsvd slower) |
 | `--method` | `lanczos` or `randomised` (below) |
-| `--work`, `--max_restarts` | Lanczos settings (below) |
-| `--oversample`, `--power_iterations` | randomised SVD settings (below) |
+| `--work`, `--max-restarts` | Lanczos settings (below) |
+| `--oversample`, `--power-iterations` | randomised SVD settings (below) |
 | `--tol`, `--seed` | convergence tolerance and random seed, for either method (below) |
 
-To fit HCs on unrelated individuals and give their relatives HCs by projection, use `--fit_samples`, `--project`, `--remove_pairs` and `--reweight` together (see the pipeline's README, "Handling relatives").
+To fit HCs on unrelated individuals and give their relatives HCs by projection, use `--fit-samples`, `--project`, `--remove-pairs` and `--reweight` together (see the pipeline's README, "Handling relatives").
+
+**Projected HCs of the weaker components are slightly shrunk.** Fitted samples' HCs are inflated a little along their own components, and projected samples' are not, so weak HCs come out smaller for projected samples. Measured on 1000 Genomes (fit on a random 80% of the 2,504 unrelated people, 20 HCs, 8 random splits; spread of the held-out unrelated people's projected HCs relative to the fitted people's), HCs 1–14 were about 1 (0.94–1.09 on average) and HCs 15–20 0.75–1.05. `hcsvd` doesn't correct for this; to check your own data, fit on a random part of the unrelated people and project the rest.
+
+The earlier underscore spellings (`--remove_pairs`, `--fit_samples`, `--max_restarts`, `--power_iterations`) are still accepted.
 
 ### Outputs
 
@@ -73,7 +79,7 @@ It needs few products with the matrix, like `sparsesvd`'s Lanczos, but they run 
 
 **Randomised (`--method randomised`):** Halko, Martinsson & Tropp, *SIAM Review* 2011.
 1. Multiply by a random block of `--nhcs` + `--oversample` columns.
-2. Repeat power iterations (products with Aᵀ and A, re-orthonormalised by QR) until the top `--nhcs` singular-value estimates change by less than `--tol` (relative) between iterations, or `--power_iterations` is reached.
+2. Repeat power iterations (products with Aᵀ and A, re-orthonormalised by QR) until the top `--nhcs` singular-value estimates change by less than `--tol` (relative) between iterations, or `--power-iterations` is reached.
 3. Take the SVD of the small projected matrix.
 
 Each product is with a whole block of vectors, so it does much more arithmetic than Lanczos but uses memory efficiently.
@@ -97,8 +103,8 @@ cargo test
   - The R outputs are stored in `tests/data/r`; `tests/make_r_reference.sh <calculate_haplotype_components.R>` regenerates them (needs docker).
 - **`tests/hc_step.rs`** checks what the options do, on the same data:
   - HCs separate the superpopulations, and relatives' HCs are shrunk without any handling;
-  - `--remove_pairs` with `--reweight` restores them, and `--reweight` alone changes nothing;
-  - `--fit_samples` with a group, or every sample;
+  - `--remove-pairs` with `--reweight` restores them, and `--reweight` alone changes nothing;
+  - `--fit-samples` with a group, or every sample;
   - projecting relatives onto the unrelated: they keep their size and land nearest their own superpopulation;
   - an exact check of the projection formula, using a projected copy of a fitted sample.
 - **`tests/cli.rs`** covers the binary and text matrix formats (same output), a sample with no entries, the licence flags, and errors on invalid input.
@@ -107,6 +113,6 @@ CI (GitHub Actions) runs formatting, lints and the tests on pushes and pull requ
 
 ## Licence
 
-MIT (see [LICENSE](LICENSE)). `hcsvd` also incorporates third-party Rust crates under permissive licences, whose notices are in [NOTICE](NOTICE). `hcsvd -l` prints a summary and `hcsvd --licences` the full text.
+MIT (see [LICENSE](LICENSE)). `hcsvd` and `gpca` also incorporate third-party code, whose notices are in [NOTICE](NOTICE): Rust crates under permissive licences and, in `gpca`, C libraries including pgenlib (GNU LGPL, version 3 or later). `hcsvd -l` (or `gpca -l`) prints a summary and `--licences` the full text.
 
-After changing dependencies, regenerate NOTICE with [cargo-about](https://github.com/EmbarkStudios/cargo-about): `cargo about generate notice.hbs -o NOTICE`.
+After changing dependencies, regenerate NOTICE with [cargo-about](https://github.com/EmbarkStudios/cargo-about): `cargo about generate --workspace notice.hbs -o NOTICE`.

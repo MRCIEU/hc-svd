@@ -6,6 +6,7 @@ accepted = [
     "Apache-2.0",
     "Zlib",
     "BSD-2-Clause",
+    "BSD-3-Clause",
     "Unicode-3.0",
 ]
 
@@ -20,3 +21,6 @@ targets = [
 
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
+
+# Workspace crates (publish = false) are this project's own code
+private = { ignore = true }

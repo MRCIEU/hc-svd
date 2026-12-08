@@ -3,7 +3,7 @@
 
 use faer::Mat;
 
-use crate::sparse::Csr;
+use crate::op::LinOp;
 
 /// The top k singular triplets: u (nrows x k) and v (ncols x k), both row-major, and d (descending);
 /// and the number of power iterations run.
@@ -30,13 +30,13 @@ pub struct Settings {
 }
 
 /// A small, fast, reproducible generator of standard normal numbers (SplitMix64 + Box-Muller).
-pub(crate) struct Normal {
+pub struct Normal {
     state: u64,
     spare: Option<f64>,
 }
 
 impl Normal {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Normal {
             state: seed,
             spare: None,
@@ -52,11 +52,11 @@ impl Normal {
     }
 
     /// Uniform on (0, 1).
-    fn uniform(&mut self) -> f64 {
+    pub fn uniform(&mut self) -> f64 {
         ((self.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64
     }
 
-    pub(crate) fn sample(&mut self) -> f64 {
+    pub fn sample(&mut self) -> f64 {
         if let Some(s) = self.spare.take() {
             return s;
         }
@@ -68,11 +68,11 @@ impl Normal {
     }
 }
 
-fn to_mat(x: &[f64], n: usize, l: usize) -> Mat<f64> {
+pub(crate) fn to_mat(x: &[f64], n: usize, l: usize) -> Mat<f64> {
     Mat::from_fn(n, l, |i, j| x[i * l + j])
 }
 
-fn to_rows(m: &Mat<f64>) -> Vec<f64> {
+pub(crate) fn to_rows(m: &Mat<f64>) -> Vec<f64> {
     let (n, l) = (m.nrows(), m.ncols());
     let mut x = vec![0f64; n * l];
     for j in 0..l {
@@ -89,15 +89,11 @@ fn orthonormalise(x: &[f64], n: usize, l: usize) -> Vec<f64> {
     to_rows(&q)
 }
 
-/// The top k singular triplets of a (nrows x ncols). `at` must be a's transpose. Components
+/// The top k singular triplets of a (nrows x ncols). Components
 /// whose singular value is zero (relative to the largest) are dropped, so fewer than k may be
 /// returned. Signs are fixed so that each column of u has its largest absolute entry positive.
-pub fn randomised_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Result<Svd> {
-    let (n, m) = (a.nrows, a.ncols);
-    anyhow::ensure!(
-        at.nrows == m && at.ncols == n,
-        "at is not the transpose of a"
-    );
+pub fn randomised_svd<A: LinOp>(a: &A, k: usize, s: Settings) -> anyhow::Result<Svd> {
+    let (n, m) = (a.nrows(), a.ncols());
     let l = (k + s.oversample).min(n).min(m);
     anyhow::ensure!(
         k <= l,
@@ -108,12 +104,12 @@ pub fn randomised_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Resul
     // range finder: Q ~ an orthonormal basis for the range of A
     let mut rng = Normal::new(s.seed);
     let omega: Vec<f64> = (0..m * l).map(|_| rng.sample()).collect();
-    let mut q = orthonormalise(&a.mul_dense(&omega, l), n, l);
+    let mut q = orthonormalise(&a.mul(&omega, l), n, l);
     let mut prev: Option<Vec<f64>> = None;
     let mut iterations = 0;
     for _ in 0..s.power_iterations {
         // A'Q = Z R: R's singular values are the current estimates of A's top singular values
-        let zqr = to_mat(&at.mul_dense(&q, l), m, l).qr();
+        let zqr = to_mat(&a.tmul(&q, l), m, l).qr();
         let z = to_rows(&zqr.compute_thin_Q());
         let mut est = zqr
             .thin_R()
@@ -121,7 +117,7 @@ pub fn randomised_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Resul
             .map_err(|e| anyhow::anyhow!("SVD of R failed: {e:?}"))?;
         est.sort_by(|x, y| y.total_cmp(x));
         est.truncate(k);
-        q = orthonormalise(&a.mul_dense(&z, l), n, l);
+        q = orthonormalise(&a.mul(&z, l), n, l);
         iterations += 1;
         if let Some(p) = &prev {
             let change = est
@@ -138,7 +134,7 @@ pub fn randomised_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Resul
 
     // B = Q' A (l x m); work with B' = A' Q (m x l), whose thin SVD is B' = Ub S Vb', so that
     // A ~ Q B = (Q Vb) S Ub'
-    let bt = to_mat(&at.mul_dense(&q, l), m, l);
+    let bt = to_mat(&a.tmul(&q, l), m, l);
     let svd = bt
         .thin_svd()
         .map_err(|e| anyhow::anyhow!("SVD of the projected matrix failed: {e:?}"))?;
@@ -192,6 +188,8 @@ pub fn randomised_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::op::CsrPair;
+    use crate::sparse::Csr;
 
     /// A random sparse matrix with a decaying spectrum: a few strong rank-one components plus noise.
     fn test_matrix(n: usize, m: usize, seed: u64, density: f64) -> Csr {
@@ -238,8 +236,7 @@ mod tests {
         let at = a.transpose();
         let k = 5;
         let r = randomised_svd(
-            &a,
-            &at,
+            &CsrPair::new(&a, &at).unwrap(),
             k,
             Settings {
                 oversample: 20,
@@ -281,8 +278,8 @@ mod tests {
             seed: 11,
         };
         let (r1, r2) = (
-            randomised_svd(&a, &at, 4, s).unwrap(),
-            randomised_svd(&a, &at, 4, s).unwrap(),
+            randomised_svd(&CsrPair::new(&a, &at).unwrap(), 4, s).unwrap(),
+            randomised_svd(&CsrPair::new(&a, &at).unwrap(), 4, s).unwrap(),
         );
         assert_eq!(r1.u, r2.u);
         assert_eq!(r1.d, r2.d);
@@ -296,9 +293,9 @@ mod tests {
         a.push_row(&[2], &[2.0]);
         a.push_row(&[0, 1], &[1.0, 1.0]);
         a.push_row(&[], &[]);
+        let at = a.transpose();
         let r = randomised_svd(
-            &a,
-            &a.transpose(),
+            &CsrPair::new(&a, &at).unwrap(),
             3,
             Settings {
                 oversample: 1,

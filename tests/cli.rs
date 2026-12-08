@@ -92,12 +92,57 @@ fn a_sample_with_no_entries_gets_zero_hcs_and_leaves_the_others_unchanged() {
     assert_hcs_agree(&data("r/plain.csv.gz"), &trimmed);
 }
 
+/// The options' older underscore spellings (as the pipeline used) still work, with the same output.
+#[test]
+fn underscore_spellings_still_work() {
+    let dir = out_dir("underscore");
+    let run = |name: &str, opts: [&str; 4]| {
+        let out = dir.join(format!("{name}.csv"));
+        let mut args = base_args(&out, &dir.join(format!("{name}.tsv")));
+        args.extend([
+            opts[0].into(),
+            s(&data("fit_unrelated.txt")),
+            "--project".into(),
+            opts[1].into(),
+            s(&data("related_pairs.txt")),
+            "--reweight".into(),
+            opts[2].into(),
+            "1000".into(),
+            "--method".into(),
+            "randomised".into(),
+            opts[3].into(),
+            "100".into(),
+        ]);
+        hcsvd_ok(&args);
+        fs::read(&out).unwrap()
+    };
+    let hyphen = run(
+        "hyphen",
+        [
+            "--fit-samples",
+            "--remove-pairs",
+            "--max-restarts",
+            "--power-iterations",
+        ],
+    );
+    let underscore = run(
+        "underscore",
+        [
+            "--fit_samples",
+            "--remove_pairs",
+            "--max_restarts",
+            "--power_iterations",
+        ],
+    );
+    assert_eq!(hyphen, underscore);
+}
+
 #[test]
 fn project_without_fit_samples_fails() {
     let dir = out_dir("err_project");
     let mut args = base_args(&dir.join("HCs.csv"), &dir.join("d.tsv"));
     args.push("--project".into());
-    hcsvd_fails_with("--project needs --fit_samples", &args);
+    hcsvd_fails_with("--project needs --fit-samples", &args);
 }
 
 #[test]
@@ -126,7 +171,7 @@ fn too_many_hcs_fails() {
     args[7] = "904".into();
     hcsvd_fails_with("must be less than the number of samples fitted", &args);
     args[7] = "301".into();
-    args.extend(["--fit_samples".into(), s(&data("fit_third.txt"))]);
+    args.extend(["--fit-samples".into(), s(&data("fit_third.txt"))]);
     hcsvd_fails_with(
         "must be less than the number of samples fitted (301)",
         &args,
@@ -192,6 +237,16 @@ fn licence_flags_print_the_notice() {
     assert!(summary.starts_with("hc-svd is licensed under the MIT License"));
     assert!(summary.contains("hcsvd --licences"));
     assert!(!summary.contains("---"));
+}
+
+#[test]
+fn version_flag() {
+    for flag in ["-v", "--version"] {
+        let o = hcsvd([flag]);
+        assert!(o.status.success());
+        assert!(String::from_utf8_lossy(&o.stdout).contains(env!("CARGO_PKG_VERSION")));
+    }
+    assert!(!hcsvd(["-V"]).status.success());
 }
 
 #[test]

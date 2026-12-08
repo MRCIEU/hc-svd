@@ -1,0 +1,21 @@
+[package]
+name = "gpca"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Principal components of genotype data (PLINK .bed, .pgen, BGEN), multithreaded and memory-efficient, for biobank-scale samples"
+
+[[bin]]
+name = "gpca"
+path = "src/main.rs"
+
+[dependencies]
+svd-core = { path = "../svd-core" }
+anyhow = "1.0.104"
+clap = { version = "4.6.8", features = ["derive"] }
+faer = { version = "0.24.4", default-features = false, features = ["std", "rayon", "linalg"] }
+# .pgen and BGEN readers (pgen wraps PLINK 2's pgenlib, LGPL-3.0-or-later)
+pgen = { git = "https://github.com/MRCIEU/genotype-readers.git", rev = "225fb79edf64887cc773cf26d9a16169c279b455" }
+bgen = { git = "https://github.com/MRCIEU/genotype-readers.git", rev = "225fb79edf64887cc773cf26d9a16169c279b455" }
+rayon = "1.12.0"

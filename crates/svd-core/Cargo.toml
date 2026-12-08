@@ -1,0 +1,12 @@
+[package]
+name = "svd-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Truncated SVD solvers (Lanczos, randomised, block Krylov) over a generic linear operator"
+publish = false
+
+[dependencies]
+anyhow = "1.0.104"
+faer = { version = "0.24.4", default-features = false, features = ["std", "rayon", "linalg"] }
+rayon = "1.12.0"

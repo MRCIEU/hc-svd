@@ -12,8 +12,8 @@
 
 use faer::{Col, Mat};
 
+use crate::op::LinOp;
 use crate::rsvd::{Normal, Svd};
-use crate::sparse::Csr;
 
 /// Settings for the Lanczos SVD.
 #[derive(Debug, Clone, Copy)]
@@ -59,15 +59,11 @@ fn random_orth(rng: &mut Normal, n: usize, q: &Mat<f64>, j: usize) -> Col<f64> {
     }
 }
 
-/// The top k singular triplets of a (nrows x ncols); `at` must be a's transpose. Returns the same
+/// The top k singular triplets of a (nrows x ncols). Returns the same
 /// `Svd` as the randomised method (u, v row-major; zero singular values dropped; each column of u
 /// with its largest absolute entry positive); `iterations` is the number of restarts.
-pub fn lanczos_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Result<Svd> {
-    let (n, m) = (a.nrows, a.ncols);
-    anyhow::ensure!(
-        at.nrows == m && at.ncols == n,
-        "at is not the transpose of a"
-    );
+pub fn lanczos_svd<A: LinOp>(a: &A, k: usize, s: Settings) -> anyhow::Result<Svd> {
+    let (n, m) = (a.nrows(), a.ncols());
     let p = s.work.min(n.min(m));
     anyhow::ensure!(
         k >= 1 && k <= p,
@@ -99,7 +95,7 @@ pub fn lanczos_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Result<S
     let (ub, sv, vb) = loop {
         // extend the bidiagonalization from column `start` to p
         for j in start..p {
-            let mut fj = to_col(&at.mul_vec(&to_vec(&w.col(j).to_owned())));
+            let mut fj = to_col(&a.tmul_vec(&to_vec(&w.col(j).to_owned())));
             fj -= b[(j, j)] * v.col(j);
             reorth(&mut fj, &v, j + 1);
             beta = fj.norm_l2();
@@ -174,7 +170,7 @@ pub fn lanczos_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Result<S
     };
     if restarts > s.max_restarts {
         eprintln!(
-            "  Warning: Lanczos didn't converge in {} restarts; increase --max_restarts or --work",
+            "  Warning: Lanczos didn't converge in {} restarts; increase --max-restarts or --work",
             s.max_restarts
         );
     }
@@ -212,6 +208,13 @@ pub fn lanczos_svd(a: &Csr, at: &Csr, k: usize, s: Settings) -> anyhow::Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::op::CsrPair;
+    use crate::sparse::Csr;
+
+    fn run(a: &Csr, k: usize, s: Settings) -> Svd {
+        let at = a.transpose();
+        lanczos_svd(&CsrPair::new(a, &at).unwrap(), k, s).unwrap()
+    }
 
     /// A dense matrix with a decaying spectrum (ncomp components with strengths 10 / (c + 1)^decay,
     /// plus noise), as a Csr.
@@ -285,7 +288,7 @@ mod tests {
             max_restarts: 200,
             seed: 3,
         };
-        let r = lanczos_svd(&a, &a.transpose(), 6, s).unwrap();
+        let r = run(&a, 6, s);
         check(&a, &r, 6);
     }
 
@@ -299,7 +302,7 @@ mod tests {
             max_restarts: 1000,
             seed: 5,
         };
-        let r = lanczos_svd(&a, &a.transpose(), 8, s).unwrap();
+        let r = run(&a, 8, s);
         assert!(r.iterations > 1, "expected restarts, got {}", r.iterations);
         check(&a, &r, 8);
     }
@@ -318,7 +321,7 @@ mod tests {
             max_restarts: 50,
             seed: 1,
         };
-        let r = lanczos_svd(&a, &a.transpose(), 4, s).unwrap();
+        let r = run(&a, 4, s);
         assert_eq!(r.k, 2);
         check(&a, &r, 2);
     }
@@ -332,10 +335,7 @@ mod tests {
             max_restarts: 100,
             seed: 9,
         };
-        let (r1, r2) = (
-            lanczos_svd(&a, &a.transpose(), 5, s).unwrap(),
-            lanczos_svd(&a, &a.transpose(), 5, s).unwrap(),
-        );
+        let (r1, r2) = (run(&a, 5, s), run(&a, 5, s));
         assert_eq!(r1.u, r2.u);
         assert_eq!(r1.d, r2.d);
     }

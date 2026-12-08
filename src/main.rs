@@ -2,15 +2,12 @@
 //!
 //! HCs are the top singular vectors of log10(matrix + 1), scaled by the square roots of the singular
 //! values (U * sqrt(D)). Optionally: entries between listed pairs of samples (e.g. relatives) are
-//! removed, the SVD uses only some samples (`--fit_samples`), the others are projected onto it
+//! removed, the SVD uses only some samples (`--fit-samples`), the others are projected onto it
 //! (`--project`: row * V * D^(-1/2)), and rows are rescaled to their totals before entries were
 //! removed (`--reweight`). The SVD is by restarted Lanczos bidiagonalization (lanczos.rs) or randomised
 //! (rsvd.rs).
 
 mod input;
-mod lanczos;
-mod rsvd;
-mod sparse;
 
 use anyhow::{Result, bail, ensure};
 use clap::Parser;
@@ -18,7 +15,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
-use sparse::Csr;
+use svd_core::op::CsrPair;
+use svd_core::sparse::Csr;
+use svd_core::{lanczos, rsvd};
 
 /// How the truncated SVD is computed.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq)]
@@ -32,6 +31,7 @@ enum Method {
 #[derive(Parser, Debug)]
 #[command(
     version,
+    disable_version_flag = true,
     about = "Haplotype components (HCs) from combine's chunk-length matrix",
     override_usage = "hcsvd --matrix <MATRIX> --samples <SAMPLES> --nhcs <NHCS> --out <OUT> [OPTIONS]"
 )]
@@ -57,18 +57,18 @@ struct Args {
     sums: Option<String>,
 
     /// File of sample ID pairs (e.g. relatives) whose entries are removed, in both directions: the first two whitespace-separated columns, other columns ignored. Pairs with an ID not in --samples (or a header line) are skipped
-    #[arg(long = "remove_pairs", alias = "remove-pairs")]
+    #[arg(long = "remove-pairs", alias = "remove_pairs")]
     remove_pairs: Option<String>,
 
     /// File of sample IDs, one per line: only these samples' rows and columns are used for the SVD (their entries to other samples are removed), and only they get HCs. IDs not in --samples are skipped
-    #[arg(long = "fit_samples", alias = "fit-samples")]
+    #[arg(long = "fit-samples", alias = "fit_samples")]
     fit_samples: Option<String>,
 
-    /// With --fit_samples: also give the other samples HCs, by projecting their rows (entries to fitted samples only, after --remove_pairs and --reweight) onto the SVD of the fitted samples
+    /// With --fit-samples: also give the other samples HCs, by projecting their rows (entries to fitted samples only, after --remove-pairs and --reweight) onto the SVD of the fitted samples
     #[arg(long)]
     project: bool,
 
-    /// Rescale each row's values to add up to its sum in --sums (its total before combine --restrict and --remove_pairs removed entries) before the SVD
+    /// Rescale each row's values to add up to its sum in --sums (its total before combine --restrict and --remove-pairs removed entries) before the SVD
     #[arg(long)]
     reweight: bool,
 
@@ -76,7 +76,7 @@ struct Args {
     #[arg(long)]
     diagnostics: Option<String>,
 
-    /// Number of threads [default: all]
+    /// Number of threads [default: one per physical core]
     #[arg(long)]
     threads: Option<usize>,
 
@@ -89,7 +89,7 @@ struct Args {
     work: Option<usize>,
 
     /// Lanczos: maximum number of restarts
-    #[arg(long = "max_restarts", alias = "max-restarts", default_value_t = 1000)]
+    #[arg(long = "max-restarts", alias = "max_restarts", default_value_t = 1000)]
     max_restarts: usize,
 
     /// Randomised SVD: extra random directions beyond --nhcs [default: the larger of 50 and --nhcs]. More means fewer power iterations; the cost per iteration grows with --nhcs + --oversample
@@ -98,13 +98,13 @@ struct Args {
 
     /// Randomised SVD: maximum number of power iterations
     #[arg(
-        long = "power_iterations",
-        alias = "power-iterations",
+        long = "power-iterations",
+        alias = "power_iterations",
         default_value_t = 100
     )]
     power_iterations: usize,
 
-    /// Convergence tolerance. Lanczos: stop when every one of the top --nhcs residuals is below this times the largest singular value [default 1e-10]. Randomised: stop the power iterations once the top --nhcs singular values change by less than this (relative) between iterations; 0 = always run --power_iterations [default 1e-12]
+    /// Convergence tolerance. Lanczos: stop when every one of the top --nhcs residuals is below this times the largest singular value [default 1e-10]. Randomised: stop the power iterations once the top --nhcs singular values change by less than this (relative) between iterations; 0 = always run --power-iterations [default 1e-12]
     #[arg(long)]
     tol: Option<f64>,
 
@@ -119,6 +119,10 @@ struct Args {
     /// Print full licence information, including all third-party notices
     #[arg(long, alias = "licenses")]
     licences: bool,
+
+    /// Print version
+    #[arg(short = 'v', long, action = clap::ArgAction::Version)]
+    version: Option<bool>,
 }
 
 /// The NOTICE file: this program's licence, and the notices of its third-party dependencies
@@ -170,17 +174,16 @@ fn run(a: Args) -> Result<()> {
         bail!("--reweight needs --sums");
     }
     if a.project && a.fit_samples.is_none() {
-        bail!("--project needs --fit_samples");
+        bail!("--project needs --fit-samples");
     }
     if a.remove_pairs.is_some() && !a.reweight {
         eprintln!(
-            "Warning: --remove_pairs without --reweight. Rows that lose entries (e.g. a relative's) keep only the rest of their total, \
+            "Warning: --remove-pairs without --reweight. Rows that lose entries (e.g. a relative's) keep only the rest of their total, \
              which can shrink their HCs towards 0; --reweight restores their totals."
         );
     }
-    let threads = a
-        .threads
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let threads = a.threads.unwrap_or_else(svd_core::threads::default_threads);
+    eprintln!("Threads: {threads}");
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build_global()
@@ -363,10 +366,10 @@ fn run(a: Args) -> Result<()> {
     );
     let t_svd = std::time::Instant::now();
     let fit_t = fit_m.transpose();
+    let op = CsrPair::new(&fit_m, &fit_t)?;
     let svd = match a.method {
         Method::Lanczos => lanczos::lanczos_svd(
-            &fit_m,
-            &fit_t,
+            &op,
             a.nhcs,
             lanczos::Settings {
                 work: a.work.unwrap_or(a.nhcs + (a.nhcs / 2).max(20)),
@@ -376,8 +379,7 @@ fn run(a: Args) -> Result<()> {
             },
         )?,
         Method::Randomised => rsvd::randomised_svd(
-            &fit_m,
-            &fit_t,
+            &op,
             a.nhcs,
             rsvd::Settings {
                 oversample: a.oversample.unwrap_or(a.nhcs.max(50)),

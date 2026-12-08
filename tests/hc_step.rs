@@ -1,6 +1,6 @@
 //! What hcsvd's options do to HCs, on painted 1000 Genomes data (tests/data: 904 samples in five
 //! superpopulations, 154 of them in related pairs; 20 HCs): population structure, relatives' HCs with
-//! and without --remove_pairs and --reweight, fit subsets, and projection (including an exact test of
+//! and without --remove-pairs and --reweight, fit subsets, and projection (including an exact test of
 //! the projection formula).
 
 mod common;
@@ -286,7 +286,7 @@ fn fitting_every_sample_is_the_default() {
     rev.reverse();
     for (name, list) in [("all", d.samples.clone()), ("all_reversed", rev)] {
         let f = write_list(&format!("{name}.txt"), &list);
-        let r = run(&format!("fit_{name}"), &with(&["--fit_samples", &f]));
+        let r = run(&format!("fit_{name}"), &with(&["--fit-samples", &f]));
         assert_eq!(r.hcs.rows, default_run().hcs.rows, "{name}");
         assert_eq!(r.hcs.samples, default_run().hcs.samples, "{name}");
     }
@@ -296,10 +296,10 @@ fn fitting_every_sample_is_the_default() {
 fn removing_relatives_pairs_and_reweighting_restores_their_hcs() {
     let d = d();
     let pairs = path("related_pairs.txt");
-    let r = run("pairs", &with(&["--remove_pairs", &pairs]));
-    assert!(r.log.contains("Warning: --remove_pairs without --reweight"));
+    let r = run("pairs", &with(&["--remove-pairs", &pairs]));
+    assert!(r.log.contains("Warning: --remove-pairs without --reweight"));
 
-    let rw = run("pairs_rw", &with(&["--remove_pairs", &pairs, "--reweight"]));
+    let rw = run("pairs_rw", &with(&["--remove-pairs", &pairs, "--reweight"]));
     let n = d.pairs.len();
     assert!(
         rw.log.contains(&format!("{n} pairs (0 skipped")),
@@ -325,7 +325,7 @@ fn removing_relatives_pairs_and_reweighting_restores_their_hcs() {
     k.extend(d.pairs.iter().map(|(a, b)| format!("{a} {b} 0.25")));
     k.push("NOTREAL1 NOTREAL2 0.25".into());
     let kin = write_list("kinship.txt", &k);
-    let kr = run("kinship", &with(&["--remove_pairs", &kin, "--reweight"]));
+    let kr = run("kinship", &with(&["--remove-pairs", &kin, "--reweight"]));
     assert!(
         kr.log.contains(&format!("{n} pairs (2 skipped")),
         "header and unknown pair skipped:\n{}",
@@ -349,7 +349,7 @@ fn fitting_a_group_gives_only_its_samples_hcs() {
     let expected = afr.clone();
     afr.push("NOTREAL1".into());
     let f = write_list("afr.txt", &afr);
-    let r = run("afr", &with(&["--fit_samples", &f, "--reweight"]));
+    let r = run("afr", &with(&["--fit-samples", &f, "--reweight"]));
     assert!(
         r.log.contains("1 IDs in") && r.log.contains("skipped"),
         "unknown ID skipped:\n{}",
@@ -369,10 +369,10 @@ fn fitting_a_group_gives_only_its_samples_hcs() {
 fn projecting_relatives_onto_the_unrelated() {
     let d = d();
     let u = unrelated_list();
-    let unrel = run("unrel", &with(&["--fit_samples", &u, "--reweight"]));
+    let unrel = run("unrel", &with(&["--fit-samples", &u, "--reweight"]));
     let p = run(
         "proj",
-        &with(&["--fit_samples", &u, "--project", "--reweight"]),
+        &with(&["--fit-samples", &u, "--project", "--reweight"]),
     );
     assert_eq!(
         p.hcs.samples, d.samples,
@@ -435,7 +435,7 @@ fn projecting_relatives_onto_the_unrelated() {
     );
 
     let all = write_list("all_proj.txt", &d.samples);
-    let pa = run("proj_all", &with(&["--fit_samples", &all, "--project"]));
+    let pa = run("proj_all", &with(&["--fit-samples", &all, "--project"]));
     assert_eq!(
         pa.hcs.rows,
         default_run().hcs.rows,
@@ -482,7 +482,7 @@ fn a_projected_copy_of_a_fitted_row_gets_its_hcs() {
         &write_list("clone.sums", &sums),
         "--nhcs",
         "20",
-        "--fit_samples",
+        "--fit-samples",
         &all,
         "--project",
     ]

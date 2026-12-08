@@ -30,13 +30,13 @@ fn plain() {
 fn pairs_removed_and_reweighted() {
     check(
         "pairs_reweight",
-        &["--remove_pairs", "related_pairs.txt", "--reweight"],
+        &["--remove-pairs", "related_pairs.txt", "--reweight"],
     );
 }
 
 #[test]
 fn fit_a_subset() {
-    check("fit_third", &["--fit_samples", "fit_third.txt"]);
+    check("fit_third", &["--fit-samples", "fit_third.txt"]);
 }
 
 #[test]
@@ -44,10 +44,10 @@ fn fit_unrelated_and_project_relatives() {
     check(
         "fit_unrelated_project",
         &[
-            "--fit_samples",
+            "--fit-samples",
             "fit_unrelated.txt",
             "--project",
-            "--remove_pairs",
+            "--remove-pairs",
             "related_pairs.txt",
             "--reweight",
         ],

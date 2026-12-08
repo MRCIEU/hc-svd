@@ -33,11 +33,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Lint
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # unit tests, the command line, and agreement with the R step (tests/data/r)
+      # hcsvd: unit tests, the command line, and agreement with the R step (tests/data/r);
+      # svd-core and gpca: solvers, and gpca on .bed/.pgen/BGEN test data
       - name: Test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
